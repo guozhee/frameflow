@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>上传元数据诊断</title>
+<style>
+:root{--ink:#16181d;--sub:#6b7280;--line:#e4e6ea;--accent:#059669;--warn:#b45309}
+*{box-sizing:border-box}
+body{
+  margin:0;padding:20px 16px 60px;background:#f4f5f6;color:var(--ink);
+  font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+h1{font-size:17px;font-weight:600;margin:0 0 6px}
+.lead{font-size:13px;color:var(--sub);margin:0 0 18px;line-height:1.6}
+.pick{
+  display:block;width:100%;height:46px;border-radius:10px;border:1px solid var(--line);
+  background:#fff;font:inherit;font-size:14px;font-weight:500;margin-bottom:18px;
+}
+.pick:active{background:#f0f1f2}
+.card{
+  background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 16px;
+  margin-bottom:12px;
+}
+.card h2{font-size:11px;letter-spacing:.5px;text-transform:uppercase;color:var(--sub);margin:0 0 10px;font-weight:600}
+.row{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid #f1f2f3;font-size:13px}
+.row:last-child{border-bottom:0}
+.row span:first-child{color:var(--sub);flex:none}
+.row span:last-child{text-align:right;word-break:break-all;font-variant-numeric:tabular-nums}
+.ok{color:var(--accent);font-weight:500}
+.no{color:var(--warn);font-weight:500}
+pre{
+  background:#12141a;color:#d7dbe3;border-radius:10px;padding:12px;overflow-x:auto;
+  font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;margin:0;
+}
+.segs{font-size:12px}
+.segs div{padding:3px 0;border-bottom:1px solid #f1f2f3;font-family:ui-monospace,Menlo,monospace}
+.segs div:last-child{border-bottom:0}
+.note{font-size:12px;color:var(--sub);line-height:1.65;margin-top:14px}
+</style>
+</head>
+<body>
+<h1>上传元数据诊断</h1>
+<p class="lead">选一张照片，看看浏览器实际交给网页的是什么文件、带不带色彩配置。结果只在本地计算。</p>
+
+<input type="file" id="f" accept="image/*" class="pick">
+<div id="out"></div>
+<pre id="hex" hidden></pre>
+
+<p class="note">
+这个页面只读取文件头部的结构信息，不上传任何数据。<br>
+把上面几张卡片截图发给我，就能定位手机上丢失色彩配置的环节。
+</p>
+
+<script>
+(() => {
+'use strict';
+const $ = s => document.querySelector(s);
+
+const latin1 = (b) => {
+  let s = '';
+  for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode.apply(null, b.subarray(i, i + 8192));
+  return s;
+};
+const hex = (b) => [...b].map(x => x.toString(16).padStart(2, '0')).join(' ');
+
+function sniff(b) {
+  if (b[0] === 0xFF && b[1] === 0xD8) return 'JPEG';
+  if (b[0] === 0x89 && b[1] === 0x50) return 'PNG';
+  if (latin1(b.subarray(4, 12)).startsWith('ftyp')) {
+    const brand = latin1(b.subarray(8, 12));
+    return 'HEIF 系（' + brand + '）';
+  }
+  if (latin1(b.subarray(0, 4)) === 'RIFF') return 'WebP';
+  return '未知';
+}
+
+// 遍历 JPEG 段，记录每个 marker
+function walkJpeg(bytes) {
+  const segs = [];
+  let i = 2;
+  while (i < bytes.length - 3) {
+    if (bytes[i] !== 0xFF) break;
+    const m = bytes[i + 1];
+    if (m === 0xFF) { i++; continue; }
+    if (m === 0xD8 || m === 0x01 || (m >= 0xD0 && m <= 0xD7)) { i += 2; continue; }
+    if (m === 0xD9) { segs.push({ marker: m, len: 0, name: 'EOI' }); break; }
+    if (m === 0xDA) { segs.push({ marker: m, len: 0, name: 'SOS（图像数据开始）' }); break; }
+    const len = (bytes[i + 2] << 8) | bytes[i + 3];
+    const body = bytes.subarray(i + 4, i + 2 + len);
+    let name = 'APP' + (m - 0xE0);
+    if (m === 0xDB) name = 'DQT';
+    else if (m === 0xC0 || m === 0xC2) name = 'SOF';
+    else if (m === 0xC4) name = 'DHT';
+    else if (m === 0xDD) name = 'DRI';
+    let tag = '';
+    if (m === 0xE0) tag = 'JFIF';
+    if (m === 0xE1) tag = latin1(body.subarray(0, 4)) === 'Exif' ? 'Exif' : (latin1(body.subarray(0, 4)) === 'http' ? 'XMP' : '');
+    if (m === 0xE2 && latin1(body.subarray(0, 12)) === 'ICC_PROFILE\0') tag = 'ICC #' + body[12] + '/' + body[13] + ' ' + (body.length - 14) + 'B';
+    segs.push({ marker: m, len, name, tag });
+    i += 2 + len;
+  }
+  return segs;
+}
+
+function extractICC(bytes) {
+  const chunks = [];
+  let i = 2;
+  while (i < bytes.length - 3) {
+    if (bytes[i] !== 0xFF) break;
+    const m = bytes[i + 1];
+    if (m === 0xDA || m === 0xD9) break;
+    if (m === 0xD8 || m === 0x01 || (m >= 0xD0 && m <= 0xD7)) { i += 2; continue; }
+    const len = (bytes[i + 2] << 8) | bytes[i + 3];
+    const body = bytes.subarray(i + 4, i + 2 + len);
+    if (m === 0xE2 && body.length > 14 && latin1(body.subarray(0, 12)) === 'ICC_PROFILE\0') {
+      chunks.push({ seq: body[12], data: body.subarray(14) });
+    }
+    i += 2 + len;
+  }
+  if (!chunks.length) return null;
+  chunks.sort((a, b) => a.seq - b.seq);
+  const total = chunks.reduce((s, c) => s + c.data.length, 0);
+  const out = new Uint8Array(total);
+  let o = 0;
+  for (const c of chunks) { out.set(c.data, o); o += c.data.length; }
+  return out;
+}
+
+function exifInfo(bytes) {
+  const res = { colorSpace: null, orientation: null, hasExif: false, thumbBytes: 0 };
+  let i = 2;
+  while (i < bytes.length - 3) {
+    if (bytes[i] !== 0xFF) break;
+    const m = bytes[i + 1];
+    if (m === 0xDA || m === 0xD9) break;
+    if (m === 0xD8 || m === 0x01 || (m >= 0xD0 && m <= 0xD7)) { i += 2; continue; }
+    const len = (bytes[i + 2] << 8) | bytes[i + 3];
+    const body = bytes.subarray(i + 4, i + 2 + len);
+    if (m === 0xE1 && latin1(body.subarray(0, 4)) === 'Exif') {
+      res.hasExif = true;
+      const t = body.subarray(6);
+      const le = t[0] === 0x49;
+      const u16 = p => le ? (t[p] | (t[p + 1] << 8)) : ((t[p] << 8) | t[p + 1]);
+      const u32 = p => le ? ((t[p] | (t[p + 1] << 8) | (t[p + 2] << 16) | (t[p + 3] << 24)) >>> 0) : (((t[p] << 24) | (t[p + 1] << 16) | (t[p + 2] << 8) | t[p + 3]) >>> 0);
+      if (u16(2) === 0x002A) {
+        const ifd = u32(4);
+        const n = u16(ifd);
+        for (let k = 0; k < n; k++) {
+          const e = ifd + 2 + k * 12;
+          if (e + 12 > t.length) break;
+          const tag = u16(e);
+          if (tag === 0x0112) res.orientation = u16(e + 8);
+          if (tag === 0x8769) {
+            const sub = u32(e + 8);
+            const sn = u16(sub);
+            for (let j = 0; j < sn; j++) {
+              const se = sub + 2 + j * 12;
+              if (se + 12 > t.length) break;
+              if (u16(se) === 0xA001) res.colorSpace = u16(se + 8);
+            }
+          }
+        }
+        // 是否还有 IFD1（缩略图）
+        const next = u32(ifd + 2 + n * 12);
+        if (next) res.thumbBytes = body.length - next;
+      }
+    }
+    i += 2 + len;
+  }
+  return res;
+}
+
+function card(title, rows) {
+  return '<div class="card"><h2>' + title + '</h2>' +
+    rows.map(([k, v, cls]) => `<div class="row"><span>${k}</span><span class="${cls || ''}">${v}</span></div>`).join('') +
+    '</div>';
+}
+
+$('#f').addEventListener('change', async (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  const buf = new Uint8Array(await file.arrayBuffer());
+  const kind = sniff(buf);
+  const isJpeg = buf[0] === 0xFF && buf[1] === 0xD8;
+
+  const icc = isJpeg ? extractICC(buf) : null;
+  const ex = isJpeg ? exifInfo(buf) : { colorSpace: null, orientation: null, hasExif: false, thumbBytes: 0 };
+  const segs = isJpeg ? walkJpeg(buf) : [];
+
+  let iccName = '—';
+  if (icc) {
+    const s = latin1(icc).replace(/\u0000/g, '');
+    if (/Display\s*P3/i.test(s)) iccName = 'Display P3';
+    else if (/Adobe\s*RGB/i.test(s)) iccName = 'Adobe RGB';
+    else if (/ProPhoto/i.test(s)) iccName = 'ProPhoto RGB';
+    else if (/sRGB/i.test(s)) iccName = 'sRGB';
+    else if (/BT\.?2020|Rec\.?\s*2020/i.test(s)) iccName = 'Rec.2020';
+    else iccName = '未识别';
+  }
+
+  const csMap = { 1: 'sRGB (1)', 2: 'Adobe RGB (2)', 65535: 'Uncalibrated (65535)' };
+  const csText = ex.colorSpace === null ? '无此标签' : (csMap[ex.colorSpace] || String(ex.colorSpace));
+
+  let html = '';
+  html += card('文件', [
+    ['文件名', file.name || '（无）'],
+    ['MIME', file.type || '（空）'],
+    ['大小', (file.size / 1024 / 1024).toFixed(2) + ' MB'],
+    ['实际格式', kind, isJpeg ? 'ok' : 'no'],
+  ]);
+
+  html += card('色彩配置', [
+    ['ICC 配置文件', icc ? `有 · ${icc.length} 字节` : '没有', icc ? 'ok' : 'no'],
+    ['ICC 描述', iccName, icc ? 'ok' : ''],
+    ['EXIF ColorSpace', csText, ex.colorSpace === 1 ? 'ok' : 'no'],
+  ]);
+
+  html += card('其他', [
+    ['EXIF', ex.hasExif ? '有' : '没有'],
+    ['Orientation', ex.orientation === null ? '—' : String(ex.orientation)],
+    ['内嵌缩略图', ex.thumbBytes > 0 ? '有 · 约 ' + ex.thumbBytes + ' 字节' : '没有'],
+  ]);
+
+  if (segs.length) {
+    html += '<div class="card"><h2>JPEG 段结构</h2><div class="segs">' +
+      segs.map(s => `<div>FF${s.marker.toString(16).toUpperCase().padStart(2, '0')}　${s.name}${s.tag ? '　' + s.tag : ''}${s.len ? '　' + s.len + 'B' : ''}</div>`).join('') +
+      '</div></div>';
+  }
+
+  $('#out').innerHTML = html;
+
+  const hd = $('#hex');
+  hd.hidden = false;
+  hd.textContent = '前 32 字节：\n' + hex(buf.subarray(0, 32));
+});
+})();
+</script>
+</body>
+</html>

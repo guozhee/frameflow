@@ -1,0 +1,1354 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>连景 FrameFlow · 横图切成 3:4 连景</title>
+<style>
+:root{
+  --bg:#f4f5f6; --panel:#fff; --ink:#16181d; --sub:#6b7280; --faint:#9ca3af;
+  --line:#e4e6ea; --line-strong:#d1d5db;
+  --accent:#059669; --accent-weak:#ecfdf5; --accent-line:#a7f3d0;
+  --warn:#b45309; --warn-weak:#fffbeb; --warn-line:#fde68a;
+  --r:10px;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%}
+body{
+  background:var(--bg); color:var(--ink);
+  font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased; overflow:hidden;
+}
+button{font:inherit;color:inherit;cursor:pointer}
+.app{display:flex;flex-direction:column;height:100%}
+
+/* 顶栏 */
+.bar{
+  height:52px;flex:none;display:flex;align-items:center;gap:14px;
+  padding:0 16px;background:var(--panel);border-bottom:1px solid var(--line);
+}
+.brand{font-size:14px;font-weight:600;letter-spacing:.2px;white-space:nowrap}
+.brand span{color:var(--accent);font-weight:500;margin-left:6px;letter-spacing:.2px;font-size:12.5px}
+.detect{
+  font-size:12px;color:var(--sub);display:flex;align-items:center;gap:8px;
+  min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+}
+.detect b{font-weight:500;color:var(--ink)}
+.chip{
+  display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;
+  border-radius:6px;background:var(--accent-weak);color:var(--accent);
+  font-size:11px;font-weight:500;flex:none;
+}
+.chip.warn{background:var(--warn-weak);color:var(--warn)}
+.chip.mute{background:#f3f4f6;color:var(--sub)}
+.bar .spacer{flex:1}
+
+/* 顶部提示横幅：检测结果直接露出，不藏进面板 */
+.banner{
+  flex:none;display:flex;align-items:flex-start;gap:8px;
+  padding:9px 16px;font-size:12.5px;line-height:1.55;
+  background:var(--warn-weak);color:#92400e;border-bottom:1px solid var(--warn-line);
+}
+.banner.info{background:var(--accent-weak);color:#065f46;border-bottom-color:var(--accent-line)}
+.banner .tag{
+  flex:none;font-size:10.5px;font-weight:600;letter-spacing:.5px;line-height:18px;
+  padding:0 6px;border-radius:4px;background:rgba(180,83,9,.12);
+}
+.banner.info .tag{background:rgba(5,150,105,.12)}
+.banner b{font-weight:600}
+
+/* 主体 */
+.main{flex:1;display:flex;min-height:0}
+.stage{
+  flex:1;min-width:0;position:relative;display:flex;align-items:center;justify-content:center;
+  padding:24px;overflow:hidden;
+}
+.stage canvas{
+  display:block;border-radius:4px;box-shadow:0 1px 3px rgba(0,0,0,.10),0 8px 24px rgba(0,0,0,.06);
+  touch-action:none;cursor:grab;
+}
+.stage canvas.dragging{cursor:grabbing}
+.drop{
+  position:absolute;inset:16px;border:1.5px dashed var(--line-strong);border-radius:14px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
+  background:var(--panel);color:var(--sub);text-align:center;transition:.15s;
+}
+.drop.hot{border-color:var(--accent);background:var(--accent-weak);color:var(--accent)}
+.drop h3{margin:0;font-size:15px;font-weight:500;color:var(--ink)}
+.drop p{margin:0;font-size:12.5px;color:var(--faint)}
+.drop button{
+  margin-top:6px;height:34px;padding:0 18px;border-radius:8px;border:1px solid var(--line-strong);
+  background:#fff;font-size:13px;font-weight:500;
+}
+.drop button:hover{border-color:var(--accent);color:var(--accent)}
+.drop .hint{font-size:11.5px;color:var(--faint);margin-top:2px}
+
+/* 面板 */
+.panel{
+  width:340px;flex:none;background:var(--panel);border-left:1px solid var(--line);
+  display:flex;flex-direction:column;overflow:hidden;
+}
+.panel[hidden]{display:none}
+.panel-scroll{flex:1;overflow-y:auto;overscroll-behavior:contain}
+.panel-foot{
+  flex:none;padding:14px 16px 16px;border-top:1px solid var(--line);
+  background:var(--panel);
+}
+.sec{padding:16px;border-bottom:1px solid var(--line)}
+.sec:last-child{border-bottom:0}
+.sec h4{
+  margin:0 0 10px;font-size:11px;font-weight:600;letter-spacing:.6px;
+  color:var(--faint);text-transform:uppercase;
+}
+
+/* N 档位：一行分段选择器 */
+.ratios{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.ratio{
+  display:flex;align-items:center;justify-content:center;
+  padding:11px 0;border-radius:8px;border:1px solid var(--line);background:#fff;
+  transition:.12s;
+}
+.ratio:hover{border-color:var(--line-strong)}
+.ratio[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-weak)}
+.ratio .n{font-size:15px;font-weight:600;line-height:1;color:var(--ink)}
+.ratio[aria-pressed="true"] .n{color:var(--accent)}
+
+/* 控件行 */
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:9px 0}
+.row label{font-size:12.5px;color:var(--sub)}
+.row output{font-size:12.5px;font-variant-numeric:tabular-nums;color:var(--ink)}
+input[type=range]{width:100%;accent-color:var(--accent);margin:2px 0 6px}
+select{
+  height:30px;padding:0 24px 0 9px;border:1px solid var(--line-strong);border-radius:7px;
+  font:inherit;font-size:12.5px;appearance:none;cursor:pointer;
+  background-color:#fff;color:var(--ink);
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6'><path d='M1 1l4 4 4-4' fill='none' stroke='%236b7280' stroke-width='1.4'/></svg>");
+  background-repeat:no-repeat;background-position:right 8px center;
+}
+select option{background-color:#fff;color:#16181d}
+
+/* 提示 */
+.note{
+  font-size:12px;line-height:1.6;padding:10px 11px;border-radius:8px;
+  background:#f9fafb;color:var(--sub);border:1px solid var(--line);
+}
+.note.warn{background:var(--warn-weak);border-color:var(--warn-line);color:#92400e}
+.note b{font-weight:600;color:inherit}
+.note[hidden]{display:none}
+
+/* 导出 */
+.export{
+  height:42px;border-radius:9px;border:0;background:var(--accent);color:#fff;
+  font-size:14px;font-weight:600;width:100%;transition:.12s;
+}
+.export:hover{filter:brightness(1.05)}
+.export:disabled{background:var(--line-strong);cursor:not-allowed;filter:none}
+.export2{
+  height:34px;border-radius:8px;border:1px solid var(--line-strong);background:#fff;
+  font-size:12.5px;font-weight:500;width:100%;margin-top:8px;
+}
+.export2:hover{border-color:var(--accent);color:var(--accent)}
+.foot-info{
+  font-size:11.5px;color:var(--faint);margin-bottom:9px;text-align:center;
+  font-variant-numeric:tabular-nums;line-height:1.5;
+}
+
+/* 移动端 */
+@media (max-width:880px){
+  body{overflow:auto}
+  .app{height:auto;min-height:100%}
+  .bar{position:sticky;top:0;z-index:5;gap:8px;padding:0 12px;height:48px}
+  .brand{font-size:13px;white-space:nowrap}
+  .brand span{font-size:11px;margin-left:4px}
+  .detect{font-size:11px;gap:5px}
+  .detect .hide-sm{display:none}
+  .chip{height:20px;padding:0 6px;font-size:10px}
+  #resetBtn{white-space:nowrap;padding:0 10px!important;font-size:12px;flex:none}
+  .banner{font-size:11.5px;padding:8px 12px}
+  .main{flex-direction:column}
+  .stage{height:auto;min-height:0;flex:none;padding:6px 4px 4px}
+  /* 未载入图片时，画布是隐藏的、上传层是绝对定位，舞台会塌成一条缝 */
+  .stage:not(.has-image){min-height:clamp(300px,46vh,460px)}
+  .panel{width:auto;border-left:0;border-top:1px solid var(--line);overflow:visible}
+  .panel-scroll{overflow:visible}
+  .panel-foot{
+    padding:12px 16px 16px;position:sticky;bottom:0;z-index:4;
+    box-shadow:0 -8px 16px -10px rgba(0,0,0,.16);
+  }
+}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <div class="bar">
+    <div class="brand">连景<span>FrameFlow</span></div>
+    <div class="detect" id="detect"></div>
+    <div class="spacer"></div>
+    <button class="export2" id="resetBtn" hidden style="width:auto;padding:0 14px;margin:0;height:30px">换一张</button>
+  </div>
+
+  <div class="banner" id="banner" hidden></div>
+
+  <div class="main">
+    <div class="stage" id="stage">
+      <canvas id="view" hidden></canvas>
+      <div class="drop" id="drop">
+        <h3>把一张横图，切成 N 张 3:4 连景</h3>
+        <p>拖入图片，或点击选择 · 也支持 ⌘V 粘贴 · 当前支持 JPG</p>
+        <button type="button" id="pickBtn">选择图片</button>
+        <div class="hint">图片不会离开你的电脑，全部在本地处理</div>
+      </div>
+    </div>
+
+    <aside class="panel" id="panel" hidden>
+      <div class="panel-scroll">
+      <div class="sec">
+        <h4>切成几张</h4>
+        <div class="ratios" id="ratios"></div>
+      </div>
+
+      <div class="sec">
+        <h4>构图</h4>
+        <div class="row"><label>取景大小</label><output id="scaleOut">100%</output></div>
+        <input type="range" id="scale" min="12" max="100" value="100">
+        <div class="note" id="cropNote" style="margin-top:8px">
+          拖四角改大小 · 拖画面移动 · 滚轮 / 双指缩放
+        </div>
+      </div>
+
+      <div class="sec">
+        <h4>输出</h4>
+        <div class="row">
+          <label>输出尺寸</label>
+          <select id="outW">
+            <option value="0">原始大小</option>
+            <option value="3000">3000 × 4000</option>
+            <option value="2400">2400 × 3200</option>
+            <option value="1800">1800 × 2400</option>
+            <option value="1200">1200 × 1600</option>
+            <option value="900">900 × 1200</option>
+          </select>
+        </div>
+        <div class="row">
+          <label>JPEG 质量</label>
+          <output id="qOut">92</output>
+        </div>
+        <input type="range" id="quality" min="70" max="100" value="92">
+      </div>
+      </div>
+
+      <div class="panel-foot">
+        <div class="foot-info">
+          <div id="sizeNote">—</div>
+          <div id="footSize"></div>
+        </div>
+        <button class="export" id="exportBtn">导出</button>
+        <button class="export2" id="zipBtn" hidden>打包下载 ZIP</button>
+      </div>
+    </aside>
+  </div>
+
+  <input type="file" id="file" accept="image/jpeg,.jpg,.jpeg" hidden>
+</div>
+
+<script>
+(() => {
+'use strict';
+
+/* ============================================================
+   常量
+   ============================================================ */
+const TW = 3, TH = 4;                 // 单张比例 3:4
+const SRGB_ICC_B64 = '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';
+const MAX_PREVIEW_SIDE = 1600;        // 预览画布上限，避免大图卡顿
+
+/* ============================================================
+   工具函数
+   ============================================================ */
+const $ = (s) => document.querySelector(s);
+
+function latin1(bytes) {
+  let s = '';
+  const CH = 8192;
+  for (let i = 0; i < bytes.length; i += CH) {
+    s += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+  }
+  return s;
+}
+
+function concatBytes(list) {
+  const n = list.reduce((a, b) => a + b.length, 0);
+  const out = new Uint8Array(n);
+  let p = 0;
+  for (const b of list) { out.set(b, p); p += b.length; }
+  return out;
+}
+
+/* ============================================================
+   JPEG 解析：段遍历 / ICC / EXIF 方向 / HDR 检测
+   ============================================================ */
+function walkJpeg(bytes, onSegment) {
+  let i = 2;
+  while (i < bytes.length - 3) {
+    if (bytes[i] !== 0xFF) { i++; continue; }
+    const marker = bytes[i + 1];
+    if (marker === 0xFF) { i++; continue; }
+    if (marker === 0xD8 || marker === 0x01 || (marker >= 0xD0 && marker <= 0xD7)) { i += 2; continue; }
+    if (marker === 0xD9 || marker === 0xDA) break;
+    const len = (bytes[i + 2] << 8) | bytes[i + 3];
+    if (len < 2) break;
+    onSegment(marker, bytes.subarray(i + 4, i + 2 + len));
+    i += 2 + len;
+  }
+}
+
+function extractICC(bytes) {
+  const chunks = [];
+  walkJpeg(bytes, (marker, seg) => {
+    if (marker !== 0xE2 || seg.length < 14) return;
+    if (latin1(seg.subarray(0, 12)) !== 'ICC_PROFILE\0') return;
+    chunks.push({ seq: seg[12], total: seg[13], data: seg.subarray(14) });
+  });
+  if (!chunks.length) return null;
+  chunks.sort((a, b) => a.seq - b.seq);
+  return concatBytes(chunks.map(c => c.data));
+}
+
+function extractEXIF(bytes) {
+  let exif = null;
+  walkJpeg(bytes, (marker, seg) => {
+    if (marker === 0xE1 && seg.length > 14 && latin1(seg.subarray(0, 4)) === 'Exif') {
+      if (!exif) exif = seg;
+    }
+  });
+  return exif;
+}
+
+// 解码时已按方向旋转过像素，EXIF 里的方向必须改回 1，否则会被二次旋转
+function normalizeEXIF(exif) {
+  if (!exif || exif.length < 20) return exif;
+  const out = new Uint8Array(exif);
+  const t = out.subarray(6);
+  const le = t[0] === 0x49;
+  const u16 = (p) => le ? (t[p] | (t[p + 1] << 8)) : ((t[p] << 8) | t[p + 1]);
+  const u32 = (p) => le
+    ? ((t[p] | (t[p + 1] << 8) | (t[p + 2] << 16) | (t[p + 3] << 24)) >>> 0)
+    : (((t[p] << 24) | (t[p + 1] << 16) | (t[p + 2] << 8) | t[p + 3]) >>> 0);
+  if (u16(2) !== 0x002A) return out;
+  const ifd = u32(4);
+  if (ifd + 2 > t.length) return out;
+  const count = u16(ifd);
+  for (let k = 0; k < count; k++) {
+    const e = ifd + 2 + k * 12;
+    if (e + 12 > t.length) break;
+    if (u16(e) === 0x0112) {
+      if (le) { t[e + 8] = 1; t[e + 9] = 0; } else { t[e + 8] = 0; t[e + 9] = 1; }
+      break;
+    }
+  }
+
+  // 断开 IFD1：那里存的是原图未裁切的缩略图，留着会让 Finder / 照片 App
+  // 显示裁切前的画面。把 IFD0 末尾的 next-IFD 偏移清零即可。
+  const nextOff = ifd + 2 + count * 12;
+  if (nextOff + 4 <= t.length) {
+    t[nextOff] = 0; t[nextOff + 1] = 0; t[nextOff + 2] = 0; t[nextOff + 3] = 0;
+  }
+
+  return out;
+}
+
+// 没有 ICC 时，退回读 EXIF 的 ColorSpace 标签（1=sRGB, 2=Adobe RGB, 65535=未校准）
+// iOS Safari 上传照片时会转码并丢掉 ICC，但 EXIF 通常还在
+function readExifColorSpace(bytes) {
+  let cs = null;
+  walkJpeg(bytes, (marker, seg) => {
+    if (cs !== null) return;
+    if (marker !== 0xE1 || seg.length < 18) return;
+    if (latin1(seg.subarray(0, 4)) !== 'Exif') return;
+    const t = seg.subarray(6);
+    const le = t[0] === 0x49;
+    const u16 = (p) => le ? (t[p] | (t[p + 1] << 8)) : ((t[p] << 8) | t[p + 1]);
+    const u32 = (p) => le
+      ? ((t[p] | (t[p + 1] << 8) | (t[p + 2] << 16) | (t[p + 3] << 24)) >>> 0)
+      : (((t[p] << 24) | (t[p + 1] << 16) | (t[p + 2] << 8) | t[p + 3]) >>> 0);
+    if (u16(2) !== 0x002A) return;
+    const ifd = u32(4);
+    if (ifd + 2 > t.length) return;
+    const count = u16(ifd);
+    for (let k = 0; k < count; k++) {
+      const e = ifd + 2 + k * 12;
+      if (e + 12 > t.length) break;
+      if (u16(e) !== 0x8769) continue;
+      const sub = u32(e + 8);
+      if (sub + 2 > t.length) return;
+      const sc = u16(sub);
+      for (let j = 0; j < sc; j++) {
+        const se = sub + 2 + j * 12;
+        if (se + 12 > t.length) break;
+        if (u16(se) === 0xA001) { cs = u16(se + 8); return; }
+      }
+    }
+  });
+  return cs;
+}
+
+function iccProfileName(icc) {
+  if (!icc || icc.length < 128) return null;
+  // ICC 的描述串可能是 ASCII（desc 类型）或 UTF-16BE（mluc 类型），去掉空字节后统一匹配
+  const s = latin1(icc).replace(/\u0000/g, '');
+  if (/Display\s*P3/i.test(s)) return 'Display P3';
+  if (/Adobe\s*RGB/i.test(s)) return 'Adobe RGB';
+  if (/ProPhoto/i.test(s)) return 'ProPhoto RGB';
+  if (/BT\.?2020|ITU-?2020|Rec\.?\s*2020/i.test(s)) return 'Rec.2020';
+  if (/sRGB/i.test(s)) return 'sRGB';
+  if (/Apple\s*RGB/i.test(s)) return 'Apple RGB';
+  if (/Generic\s*RGB/i.test(s)) return 'Generic RGB';
+  return '其他配置';
+}
+
+function detectHDR(bytes) {
+  const head = latin1(bytes.subarray(0, Math.min(bytes.length, 262144)));
+  if (head.includes('urn:iso:std:iso:ts:21496:-1')) return 'ISO 21496-1 增益图';
+  if (head.includes('hdrgm:')) return 'Ultra HDR';
+  if (head.includes('HDRGainCurve')) return 'Apple HDR';
+  return null;
+}
+
+function readOrientation(bytes) {
+  let o = 1;
+  walkJpeg(bytes, (marker, seg) => {
+    if (marker !== 0xE1 || seg.length < 14) return;
+    if (latin1(seg.subarray(0, 4)) !== 'Exif') return;
+    const t = seg.subarray(6);
+    if (t.length < 8) return;
+    const le = t[0] === 0x49;
+    const u16 = (p) => le ? (t[p] | (t[p + 1] << 8)) : ((t[p] << 8) | t[p + 1]);
+    const u32 = (p) => le
+      ? ((t[p] | (t[p + 1] << 8) | (t[p + 2] << 16) | (t[p + 3] << 24)) >>> 0)
+      : (((t[p] << 24) | (t[p + 1] << 16) | (t[p + 2] << 8) | t[p + 3]) >>> 0);
+    if (u16(2) !== 0x002A) return;
+    const ifd = u32(4);
+    if (ifd + 2 > t.length) return;
+    const count = u16(ifd);
+    for (let k = 0; k < count; k++) {
+      const e = ifd + 2 + k * 12;
+      if (e + 12 > t.length) break;
+      if (u16(e) === 0x0112) { o = u16(e + 8); break; }
+    }
+  });
+  return o;
+}
+
+/* ============================================================
+   裁切模型（纯函数，与 DOM 无关，便于移植）
+   ============================================================ */
+function maxFit(imgW, imgH, n) {
+  const aspect = (TW * n) / TH;              // 3n : 4
+  const h = Math.min(imgH, imgW / aspect);
+  return { w: h * aspect, h };
+}
+
+function clampCrop(c, imgW, imgH, n) {
+  const fit = maxFit(imgW, imgH, n);
+  const minH = fit.h * 0.12;
+  c.h = Math.min(Math.max(c.h, minH), fit.h);
+  c.w = c.h * (TW * n) / TH;
+  c.x = Math.min(Math.max(c.x, 0), Math.max(0, imgW - c.w));
+  c.y = Math.min(Math.max(c.y, 0), Math.max(0, imgH - c.h));
+  return c;
+}
+
+function centeredCrop(imgW, imgH, n) {
+  const fit = maxFit(imgW, imgH, n);
+  return { x: (imgW - fit.w) / 2, y: (imgH - fit.h) / 2, w: fit.w, h: fit.h };
+}
+
+// 面积保留率
+function retention(imgW, imgH, n) {
+  const q = (TW * n) / TH;
+  const r = imgW / imgH;
+  return Math.min(q, r) / Math.max(q, r);
+}
+
+/* ============================================================
+   状态
+   ============================================================ */
+const state = {
+  bytes: null,
+  fileName: 'image',
+  bitmap: null,
+  imgW: 0, imgH: 0,
+  icc: null,
+  iccName: null,
+  exif: null,
+  isHDR: null,
+  n: 2,
+  crop: null,
+  scaleRatio: 1,       // 当前取景高度 / 最大取景高度
+  viewScale: 1,        // 图片像素 → 屏幕 CSS 像素
+  outW: 0,          // 0 = 跟随裁切实际尺寸
+  quality: 0.92,
+  gap: 8,
+  tiles: [],
+};
+
+/* ============================================================
+   DOM
+   ============================================================ */
+const els = {
+  stage: $('#stage'), view: $('#view'), drop: $('#drop'),
+  pickBtn: $('#pickBtn'), file: $('#file'), resetBtn: $('#resetBtn'),
+  panel: $('#panel'), detect: $('#detect'),
+  ratios: $('#ratios'), scale: $('#scale'), scaleOut: $('#scaleOut'), cropNote: $('#cropNote'),
+  outW: $('#outW'), quality: $('#quality'), qOut: $('#qOut'), sizeNote: $('#sizeNote'),
+  footSize: $('#footSize'),
+  banner: $('#banner'),
+  exportBtn: $('#exportBtn'), zipBtn: $('#zipBtn'),
+};
+
+/* ============================================================
+   加载图片
+   ============================================================ */
+async function loadFile(file) {
+  if (!file) return;
+
+  const buf = new Uint8Array(await file.arrayBuffer());
+  const isJpeg = buf[0] === 0xFF && buf[1] === 0xD8;
+  if (!isJpeg) {
+    alert('当前版本只支持 JPG。\n\nHEIC 请先在「照片」App 里导出为 JPEG 再拖进来。');
+    return;
+  }
+
+  const icc = extractICC(buf);
+  let iccName = iccProfileName(icc);
+  const hdr = detectHDR(buf);
+  const exif = normalizeEXIF(extractEXIF(buf));
+
+  if (!icc) {
+    const cs = readExifColorSpace(buf);
+    if (cs === 1) iccName = 'sRGB';
+    else if (cs === 2) iccName = 'Adobe RGB';
+  }
+
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  } catch (e) {
+    bitmap = await new Promise((res, rej) => {
+      const im = new Image();
+      im.onload = () => res(im);
+      im.onerror = rej;
+      im.src = URL.createObjectURL(file);
+    });
+  }
+
+  state.bytes = buf;
+  state.fileName = (file.name || 'image').replace(/\.[^.]+$/, '');
+  state.bitmap = bitmap;
+  state.imgW = bitmap.width;
+  state.imgH = bitmap.height;
+  state.icc = icc;
+  state.iccName = icc ? (iccName || '未知配置') : (iccName || null);
+  state.exif = exif;
+  state.isHDR = hdr;
+  state.scaleRatio = 1;
+
+  if (state.n > 6) state.n = 2;
+  state.crop = centeredCrop(state.imgW, state.imgH, state.n);
+  state.outW = autoPreset();
+  els.outW.value = String(state.outW);
+
+  els.drop.hidden = true;
+  els.view.hidden = false;
+  els.panel.hidden = false;
+  els.resetBtn.hidden = false;
+  els.stage.classList.add('has-image');
+
+  buildRatios();
+  updateDetect();
+  updateBanner();
+  layout();
+  render();
+}
+
+function updateDetect() {
+  const parts = [];
+  parts.push(`<b>${state.imgW} × ${state.imgH}</b>`);
+
+  if (state.isHDR) {
+    parts.push(`<span class="chip warn">HDR · ${state.isHDR}</span>`);
+  }
+  if (state.iccName) {
+    const wide = state.iccName !== 'sRGB';
+    parts.push(`<span class="chip ${wide ? 'warn' : 'mute'}">${state.iccName}</span>`);
+  } else {
+    parts.push(`<span class="chip mute">无 ICC</span>`);
+  }
+  parts.push(`<span class="hide-sm" style="color:var(--faint)">输出 sRGB</span>`);
+  els.detect.innerHTML = parts.join('');
+}
+
+function updateBanner() {
+  const el = els.banner;
+  const name = state.iccName;
+  let text = '';
+
+  if (state.isHDR) {
+    text = `<b>检测到 HDR（${state.isHDR}）</b>　当前版本会压平为 SDR 输出，高光层次会丢失。HDR 保留排在 v1.1。`;
+  } else if (!name) {
+    text = `没有读到色彩配置，将按 <b>sRGB</b> 处理。若手机上传后出现这一条，多半是系统转码时把配置剥掉了。`;
+  } else if (name === 'sRGB') {
+    el.hidden = true;
+    return;
+  } else if (name === '其他配置') {
+    text = `嵌入了无法识别的色彩配置，将交由浏览器按 ICC 转换到 sRGB。`;
+  } else {
+    text = `原图为 <b>${name}</b>，会转换到 sRGB 输出。超出 sRGB 的鲜艳绿、青会被压缩，观感略淡。`;
+  }
+
+  el.className = 'banner';
+  el.innerHTML = `<span class="tag">色彩</span><span>${text}</span>`;
+  el.hidden = false;
+}
+
+/* ============================================================
+   N 档位
+   ============================================================ */
+function buildRatios() {
+  els.ratios.innerHTML = '';
+  for (let n = 2; n <= 6; n++) {
+    const keep = retention(state.imgW, state.imgH, n);
+    const btn = document.createElement('button');
+    btn.className = 'ratio';
+    btn.type = 'button';
+    btn.title = `切成 ${n} 张，保留 ${Math.round(keep * 100)}% 画面`;
+    btn.setAttribute('aria-pressed', String(n === state.n));
+    btn.innerHTML = `<span class="n">${n}</span>`;
+    btn.onclick = () => setN(n);
+    els.ratios.appendChild(btn);
+  }
+}
+
+function setN(n) {
+  if (n === state.n) return;
+  const cx = state.crop.x + state.crop.w / 2;
+  const cy = state.crop.y + state.crop.h / 2;
+  const oldH = state.crop.h;
+
+  state.n = n;
+  const fit = maxFit(state.imgW, state.imgH, n);
+  const h = Math.min(oldH, fit.h);
+  state.crop = clampCrop({
+    x: cx - (h * (TW * n) / TH) / 2,
+    y: cy - h / 2,
+    w: h * (TW * n) / TH,
+    h,
+  }, state.imgW, state.imgH, n);
+
+  state.scaleRatio = state.crop.h / fit.h;
+  els.scale.value = Math.round(state.scaleRatio * 100);
+
+  buildRatios();
+  render();
+}
+
+/* ============================================================
+   渲染
+   ============================================================ */
+function layout() {
+  if (!state.bitmap) return;
+  const box = els.stage.getBoundingClientRect();
+  const narrow = window.matchMedia('(max-width: 880px)').matches;
+
+  let s;
+  if (narrow) {
+    // 手机端：按宽度撑满，竖图再用屏幕高度封顶，避免整屏放不下
+    const availW = Math.max(80, box.width - 8);
+    s = availW / state.imgW;
+    const maxH = window.innerHeight * 0.62;
+    if (state.imgH * s > maxH) s = maxH / state.imgH;
+  } else {
+    const availW = Math.max(80, box.width - 48);
+    const availH = Math.max(80, box.height - 48);
+    s = Math.min(availW / state.imgW, availH / state.imgH);
+  }
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cssW = Math.round(state.imgW * s);
+  const cssH = Math.round(state.imgH * s);
+
+  const cv = els.view;
+  cv.style.width = cssW + 'px';
+  cv.style.height = cssH + 'px';
+  cv.width = Math.round(cssW * dpr);
+  cv.height = Math.round(cssH * dpr);
+  cv.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  state.viewScale = cssW / state.imgW;
+}
+
+function render() {
+  if (!state.bitmap) return;
+  const cv = els.view;
+  const ctx = cv.getContext('2d');
+  const s = state.viewScale;
+  const W = state.imgW * s, H = state.imgH * s;
+
+  ctx.clearRect(0, 0, W, H);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(state.bitmap, 0, 0, W, H);
+
+  const c = state.crop;
+  const x = c.x * s, y = c.y * s, w = c.w * s, h = c.h * s;
+
+  // 框外压暗
+  ctx.fillStyle = 'rgba(12,14,18,.58)';
+  ctx.fillRect(0, 0, W, y);
+  ctx.fillRect(0, y + h, W, Math.max(0, H - y - h));
+  ctx.fillRect(0, y, x, h);
+  ctx.fillRect(x + w, y, Math.max(0, W - x - w), h);
+
+  // 裁切线：深色投影打底，保证亮背景上也清晰
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,.55)';
+  ctx.shadowBlur = 4;
+  ctx.strokeStyle = 'rgba(255,255,255,.95)';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([7, 5]);
+  for (let i = 1; i < state.n; i++) {
+    const lx = x + (w * i) / state.n;
+    ctx.beginPath();
+    ctx.moveTo(lx, y);
+    ctx.lineTo(lx, y + h);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 外框：深色打底 + 白色描边
+  ctx.strokeStyle = 'rgba(0,0,0,.5)';
+  ctx.lineWidth = 3.5;
+  ctx.strokeRect(x + 1.75, y + 1.75, w - 3.5, h - 3.5);
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 1.75;
+  ctx.strokeRect(x + 1.75, y + 1.75, w - 3.5, h - 3.5);
+
+  // 序号
+  ctx.font = '600 11px -apple-system,PingFang SC,sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < state.n; i++) {
+    const tcx = x + (w * (i + 0.5)) / state.n;
+    ctx.fillStyle = 'rgba(12,14,18,.55)';
+    ctx.beginPath();
+    ctx.arc(tcx, y + 15, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.fillText(String(i + 1), tcx, y + 15.5);
+  }
+
+  // 四角手柄：主色方块 + 白描边，贴边和被框线覆盖时也能看清
+  const hs = 5;
+  ctx.save();
+  ctx.fillStyle = '#059669';
+  ctx.strokeStyle = 'rgba(255,255,255,.92)';
+  ctx.lineWidth = 1.5;
+  for (const [hx, hy] of [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]) {
+    ctx.beginPath();
+    ctx.rect(hx - hs, hy - hs, hs * 2, hs * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 尺寸提示
+  const tileW = state.crop.w / state.n;
+  const outW = computeOutWidth();
+  const outH = Math.round(outW * TH / TW);
+  const upscaled = outW > tileW + 1;
+  let note = `单张 ${outW} × ${outH} px · 共 ${state.n} 张`;
+  if (upscaled) {
+    note += ` <span style="color:var(--warn)">· 插值放大，裁切区仅 ${Math.round(tileW)} px 宽</span>`;
+  }
+  els.sizeNote.innerHTML = note;
+  els.scaleOut.textContent = Math.round(state.scaleRatio * 100) + '%';
+  scheduleSizeEstimate();
+}
+
+// 预估输出体积：按 1/5 尺寸真实编码一次，再按像素数外推
+let sizeTimer = 0, sizeSeq = 0;
+
+function scheduleSizeEstimate() {
+  clearTimeout(sizeTimer);
+  const seq = ++sizeSeq;
+  els.footSize.textContent = '';
+  sizeTimer = setTimeout(() => estimateSize(seq), 260);
+}
+
+// 体积估算：先小尺寸真实编码一次，再用压缩率模型外推到目标尺寸。
+// JPEG 的 bytes/px 随像素数下降（A + B/√px），实测两张不同内容的图 B/A 稳定在 324~352，
+// 所以固定 K 即可把采样点的压缩率折算到全尺寸，避免小图头部开销把结果撑大一倍。
+const SIZE_MODEL_K = 338;
+
+async function estimateSize(seq) {
+  if (!state.bitmap) return;
+  const crop = state.crop;
+  const tileWExact = crop.w / state.n;
+  const outW = computeOutWidth();
+  const outH = Math.round(outW * TH / TW);
+
+  const sw = Math.max(160, Math.min(420, Math.round(tileWExact / 4)));
+  const sh = Math.max(213, Math.round(sw * TH / TW));
+
+  const cv = document.createElement('canvas');
+  cv.width = sw; cv.height = sh;
+  const ctx = cv.getContext('2d', { colorSpace: 'srgb' });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, sw, sh);
+  ctx.drawImage(state.bitmap, crop.x, crop.y, tileWExact, crop.h, 0, 0, sw, sh);
+
+  const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', state.quality));
+  if (!blob || seq !== sizeSeq) return;
+
+  const pxSample = sw * sh;
+  const pxTarget = outW * outH;
+  const perPxSample = blob.size / pxSample;
+  const A = perPxSample / (1 + SIZE_MODEL_K / Math.sqrt(pxSample));
+  const perPxTarget = A * (1 + SIZE_MODEL_K / Math.sqrt(pxTarget));
+
+  const single = perPxTarget * pxTarget;
+  const total = single * state.n;
+
+  const fmt = (b) => b >= 1048576
+    ? (b / 1048576).toFixed(1) + ' MB'
+    : Math.max(1, Math.round(b / 1024)) + ' KB';
+
+  els.footSize.textContent = `约 ${fmt(single)}/张 · 合计 ${fmt(total)}`;
+}
+
+function computeOutWidth() {
+  const tileW = state.crop.w / state.n;
+  if (state.outW) return state.outW;
+  // 原始大小也必须是严格 3:4 的整数尺寸：宽取 3 的倍数，高才整除
+  const w = Math.max(3, Math.round(tileW));
+  return Math.max(3, Math.round(w / 3) * 3);
+}
+
+// 自动挑一个不超过实际裁切尺寸的最大标准档位，避免无意义的插值
+function autoPreset() {
+  const tileW = state.crop.w / state.n;
+  for (const w of [3000, 2400, 1800, 1200, 900]) {
+    if (tileW >= w) return w;
+  }
+  return 0;
+}
+
+/* ============================================================
+   交互：拖动 / 滚轮 / 双指
+   ============================================================ */
+const pointers = new Map();
+let dragStart = null;
+let pinchStart = null;
+let resizeCorner = null;
+let resizeStart = null;
+
+function toImage(clientX, clientY) {
+  const r = els.view.getBoundingClientRect();
+  return { x: (clientX - r.left) / state.viewScale, y: (clientY - r.top) / state.viewScale };
+}
+
+// 命中四个角（屏幕坐标，容差 14px）
+function hitCorner(px, py) {
+  const s = state.viewScale;
+  const c = state.crop;
+  const pts = [
+    ['nw', c.x * s, c.y * s],
+    ['ne', (c.x + c.w) * s, c.y * s],
+    ['sw', c.x * s, (c.y + c.h) * s],
+    ['se', (c.x + c.w) * s, (c.y + c.h) * s],
+  ];
+  for (const [k, hx, hy] of pts) {
+    if (Math.abs(px - hx) <= 14 && Math.abs(py - hy) <= 14) return k;
+  }
+  return null;
+}
+
+function applyCrop(next) {
+  state.crop = clampCrop(next, state.imgW, state.imgH, state.n);
+  const fit = maxFit(state.imgW, state.imgH, state.n);
+  state.scaleRatio = state.crop.h / fit.h;
+  els.scale.value = Math.round(state.scaleRatio * 100);
+  render();
+}
+
+function onPointerDown(e) {
+  if (!state.bitmap) return;
+  els.view.setPointerCapture?.(e.pointerId);
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+  if (pointers.size === 1) {
+    const r = els.view.getBoundingClientRect();
+    const corner = hitCorner(e.clientX - r.left, e.clientY - r.top);
+
+    if (corner) {
+      const c = state.crop;
+      resizeCorner = corner;
+      resizeStart = { crop: { ...c }, ax: 0, ay: 0 };
+      if (corner === 'nw') { resizeStart.ax = c.x + c.w; resizeStart.ay = c.y + c.h; }
+      if (corner === 'ne') { resizeStart.ax = c.x; resizeStart.ay = c.y + c.h; }
+      if (corner === 'sw') { resizeStart.ax = c.x + c.w; resizeStart.ay = c.y; }
+      if (corner === 'se') { resizeStart.ax = c.x; resizeStart.ay = c.y; }
+      els.view.classList.add('dragging');
+      return;
+    }
+
+    const p = toImage(e.clientX, e.clientY);
+    dragStart = { px: p.x, py: p.y, cx: state.crop.x, cy: state.crop.y };
+    els.view.classList.add('dragging');
+  } else if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    pinchStart = {
+      dist: Math.hypot(a.x - b.x, a.y - b.y),
+      h: state.crop.h,
+      mid: toImage((a.x + b.x) / 2, (a.y + b.y) / 2),
+      cx: state.crop.x,
+      cy: state.crop.y,
+    };
+    dragStart = null;
+  }
+}
+
+function onPointerMove(e) {
+  if (!pointers.has(e.pointerId)) {
+    const r = els.view.getBoundingClientRect();
+    const c = hitCorner(e.clientX - r.left, e.clientY - r.top);
+    els.view.style.cursor = c
+      ? (c === 'nw' || c === 'se' ? 'nwse-resize' : 'nesw-resize')
+      : 'grab';
+    return;
+  }
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+  // 拖角：对角为锚点，等比缩放
+  if (resizeCorner && resizeStart && pointers.size === 1) {
+    const p = toImage(e.clientX, e.clientY);
+    const c0 = resizeStart.crop;
+    const dx = Math.abs(p.x - resizeStart.ax) / c0.w;
+    const dy = Math.abs(p.y - resizeStart.ay) / c0.h;
+    let k = clampNum(Math.max(dx, dy), 0.08, 8);
+
+    const h = c0.h * k;
+    const w = h * (TW * state.n) / TH;
+    const nx = (resizeCorner === 'nw' || resizeCorner === 'sw') ? resizeStart.ax - w : resizeStart.ax;
+    const ny = (resizeCorner === 'nw' || resizeCorner === 'ne') ? resizeStart.ay - h : resizeStart.ay;
+
+    applyCrop({ x: nx, y: ny, w, h });
+    return;
+  }
+
+  if (pointers.size === 2 && pinchStart) {
+    const [a, b] = [...pointers.values()];
+    const dist = Math.hypot(a.x - b.x, a.y - b.y);
+    if (pinchStart.dist < 1) return;
+    const k = dist / pinchStart.dist;
+    const newH = clampNum(pinchStart.h * k, maxFit(state.imgW, state.imgH, state.n).h * 0.12, maxFit(state.imgW, state.imgH, state.n).h);
+
+    const relX = (pinchStart.mid.x - pinchStart.cx) / (pinchStart.h * (TW * state.n) / TH);
+    const relY = (pinchStart.mid.y - pinchStart.cy) / pinchStart.h;
+    const newW = newH * (TW * state.n) / TH;
+    applyCrop({
+      x: pinchStart.mid.x - relX * newW,
+      y: pinchStart.mid.y - relY * newH,
+      w: newW, h: newH,
+    });
+    return;
+  }
+
+  if (dragStart && pointers.size === 1) {
+    const p = toImage(e.clientX, e.clientY);
+    applyCrop({
+      ...state.crop,
+      x: dragStart.cx + (p.x - dragStart.px),
+      y: dragStart.cy + (p.y - dragStart.py),
+    });
+  }
+}
+
+function onPointerUp(e) {
+  pointers.delete(e.pointerId);
+  if (pointers.size === 0) {
+    dragStart = null;
+    pinchStart = null;
+    resizeCorner = null;
+    resizeStart = null;
+    els.view.classList.remove('dragging');
+    els.view.style.cursor = 'grab';
+  }
+}
+
+function clampNum(v, lo, hi) { return Math.min(Math.max(v, lo), hi); }
+
+function onWheel(e) {
+  if (!state.bitmap) return;
+  e.preventDefault();
+  const fit = maxFit(state.imgW, state.imgH, state.n);
+  const factor = Math.exp(-e.deltaY * 0.0016);
+  const newH = clampNum(state.crop.h * factor, fit.h * 0.12, fit.h);
+
+  const p = toImage(e.clientX, e.clientY);
+  const relX = (p.x - state.crop.x) / state.crop.w;
+  const relY = (p.y - state.crop.y) / state.crop.h;
+  const newW = newH * (TW * state.n) / TH;
+
+  applyCrop({
+    x: p.x - relX * newW,
+    y: p.y - relY * newH,
+    w: newW, h: newH,
+  });
+}
+
+els.view.addEventListener('pointerdown', onPointerDown);
+els.view.addEventListener('pointermove', onPointerMove);
+els.view.addEventListener('pointerup', onPointerUp);
+els.view.addEventListener('pointercancel', onPointerUp);
+els.view.addEventListener('wheel', onWheel, { passive: false });
+els.view.addEventListener('dblclick', () => {
+  state.crop = centeredCrop(state.imgW, state.imgH, state.n);
+  state.scaleRatio = 1;
+  els.scale.value = 100;
+  render();
+});
+
+els.scale.addEventListener('input', () => {
+  const fit = maxFit(state.imgW, state.imgH, state.n);
+  const h = clampNum(fit.h * (Number(els.scale.value) / 100), fit.h * 0.12, fit.h);
+  const cx = state.crop.x + state.crop.w / 2;
+  const cy = state.crop.y + state.crop.h / 2;
+  const w = h * (TW * state.n) / TH;
+  applyCrop({ x: cx - w / 2, y: cy - h / 2, w, h });
+});
+
+/* ============================================================
+   导出：ICC 注入 + 裁切 + ZIP
+   ============================================================ */
+let SRGB_ICC = null;
+function getSrgbICC() {
+  if (SRGB_ICC) return SRGB_ICC;
+  const bin = atob(SRGB_ICC_B64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  SRGB_ICC = out;
+  return out;
+}
+
+function stripICC(jpeg) {
+  const parts = [jpeg.subarray(0, 2)];
+  let i = 2;
+  while (i < jpeg.length - 3) {
+    if (jpeg[i] !== 0xFF) break;
+    const m = jpeg[i + 1];
+    if (m === 0xDA) break;
+    if (m === 0xD8 || m === 0x01 || (m >= 0xD0 && m <= 0xD7)) { i += 2; continue; }
+    if (m === 0xD9) break;
+    const len = (jpeg[i + 2] << 8) | jpeg[i + 3];
+    const end = i + 2 + len;
+    const isICC = m === 0xE2 && latin1(jpeg.subarray(i + 4, i + 16)) === 'ICC_PROFILE\0';
+    if (!isICC) parts.push(jpeg.subarray(i, end));
+    i = end;
+  }
+  parts.push(jpeg.subarray(i));
+  return concatBytes(parts);
+}
+
+function injectMeta(jpeg, exif, icc) {
+  const parts = [jpeg.subarray(0, 2)];
+
+  if (exif && exif.length > 14 && exif.length + 2 <= 65535) {
+    const len = exif.length + 2;
+    const h = new Uint8Array(4);
+    h[0] = 0xFF; h[1] = 0xE1;
+    h[2] = (len >> 8) & 0xFF; h[3] = len & 0xFF;
+    parts.push(h, exif);
+  }
+
+  const SEG_MAX = 65519;
+  const chunks = [];
+  for (let i = 0; i < icc.length; i += SEG_MAX) chunks.push(icc.subarray(i, i + SEG_MAX));
+  const total = chunks.length;
+
+  chunks.forEach((chunk, idx) => {
+    const len = 2 + 12 + 2 + chunk.length;
+    const seg = new Uint8Array(2 + len);
+    seg[0] = 0xFF; seg[1] = 0xE2;
+    seg[2] = (len >> 8) & 0xFF; seg[3] = len & 0xFF;
+    const id = 'ICC_PROFILE\0';
+    for (let k = 0; k < 12; k++) seg[4 + k] = id.charCodeAt(k);
+    seg[16] = idx + 1;
+    seg[17] = total;
+    seg.set(chunk, 18);
+    parts.push(seg);
+  });
+
+  const body = jpeg[0] === 0xFF && jpeg[1] === 0xD8 ? jpeg.subarray(2) : jpeg;
+  parts.push(body);
+  return concatBytes(parts);
+}
+
+async function renderTile(i, outW, outH) {
+  const crop = state.crop;
+  const exactW = crop.w / state.n;
+  const sx = crop.x + i * exactW;
+  const scaleX = outW / exactW;
+  const scaleY = outH / crop.h;
+
+  // 源区域向外扩 2px 作余量。drawImage 缩小时采样核会越过源矩形边界，
+  // 越界部分浏览器按透明处理，和白底一混就在接缝处留出一条发浅的边。
+  // 让采样窗口边缘落在真实像素上即可消除。
+  const PAD = 2;
+  const padL = Math.min(PAD, Math.max(0, Math.floor(sx)));
+  const padR = Math.min(PAD, Math.max(0, Math.floor(state.imgW - (sx + exactW))));
+  const padT = Math.min(PAD, Math.max(0, Math.floor(crop.y)));
+  const padB = Math.min(PAD, Math.max(0, Math.floor(state.imgH - (crop.y + crop.h))));
+
+  const sw = exactW + padL + padR;
+  const sh = crop.h + padT + padB;
+
+  const cv = document.createElement('canvas');
+  cv.width = outW;
+  cv.height = outH;
+  const ctx = cv.getContext('2d', { colorSpace: 'srgb' });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, outW, outH);
+  ctx.drawImage(
+    state.bitmap,
+    sx - padL, crop.y - padT, sw, sh,
+    -padL * scaleX, -padT * scaleY, sw * scaleX, sh * scaleY
+  );
+
+  const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', state.quality));
+  const raw = new Uint8Array(await blob.arrayBuffer());
+  return injectMeta(stripICC(raw), state.exif, getSrgbICC());
+}
+
+async function doExport() {
+  if (!state.bitmap) return;
+  const btn = els.exportBtn;
+  btn.disabled = true;
+  const oldText = btn.textContent;
+  btn.textContent = '处理中…';
+
+  try {
+    const outW = computeOutWidth();
+    const outH = Math.round(outW * TH / TW);
+    const files = [];
+    for (let i = 0; i < state.n; i++) {
+      const data = await renderTile(i, outW, outH);
+      files.push({ name: `${state.fileName}-${i + 1}.jpg`, data });
+      await new Promise(r => setTimeout(r, 0));
+    }
+    state.tiles = files;
+
+    // 逐张下载
+    for (const f of files) {
+      const blob = new Blob([f.data], { type: 'image/jpeg' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = f.name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      await new Promise(r => setTimeout(r, 220));
+    }
+
+    els.zipBtn.hidden = false;
+    els.zipBtn.textContent = `打包下载 ZIP（${files.length} 张）`;
+  } catch (err) {
+    console.error(err);
+    alert('导出失败：' + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = oldText;
+  }
+}
+
+/* ZIP（store 模式，无外部依赖） */
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(buf) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+// ZIP 用 DOS 时间格式（1980 起算），必须写真实时间，否则解压出来全是 1980
+function zipDosBits(d) {
+  return {
+    time: ((d.getHours() & 31) << 11) | ((d.getMinutes() & 63) << 5) | ((d.getSeconds() >> 1) & 31),
+    date: (((d.getFullYear() - 1980) & 127) << 9) | (((d.getMonth() + 1) & 15) << 5) | (d.getDate() & 31),
+  };
+}
+
+function makeZip(files) {
+  const enc = new TextEncoder();
+  const parts = [];
+  const central = [];
+  const stamp = zipDosBits(new Date());
+  let offset = 0;
+
+  for (const f of files) {
+    const name = enc.encode(f.name);
+    const crc = crc32(f.data);
+    const size = f.data.length;
+
+    const lh = new Uint8Array(30 + name.length);
+    const dv = new DataView(lh.buffer);
+    dv.setUint32(0, 0x04034b50, true);
+    dv.setUint16(4, 20, true);
+    dv.setUint16(6, 0, true);
+    dv.setUint16(8, 0, true);
+    dv.setUint16(10, stamp.time, true);
+    dv.setUint16(12, stamp.date, true);
+    dv.setUint32(14, crc, true);
+    dv.setUint32(18, size, true);
+    dv.setUint32(22, size, true);
+    dv.setUint16(26, name.length, true);
+    dv.setUint16(28, 0, true);
+    lh.set(name, 30);
+    parts.push(lh, f.data);
+
+    const cd = new Uint8Array(46 + name.length);
+    const cv = new DataView(cd.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, stamp.time, true);
+    cv.setUint16(14, stamp.date, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, size, true);
+    cv.setUint32(24, size, true);
+    cv.setUint16(28, name.length, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
+    cd.set(name, 46);
+    central.push(cd);
+
+    offset += lh.length + size;
+  }
+
+  const cdSize = central.reduce((s, c) => s + c.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, offset, true);
+
+  return new Blob([...parts, ...central, eocd], { type: 'application/zip' });
+}
+
+els.zipBtn.addEventListener('click', () => {
+  if (!state.tiles.length) return;
+  const blob = makeZip(state.tiles);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${state.fileName}-3x4.zip`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+});
+
+/* ============================================================
+   上传入口
+   ============================================================ */
+els.pickBtn.addEventListener('click', () => els.file.click());
+els.resetBtn.addEventListener('click', () => els.file.click());
+els.file.addEventListener('change', (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (f) loadFile(f);
+  e.target.value = '';
+});
+
+els.drop.addEventListener('click', (e) => {
+  if (e.target === els.drop || e.target.tagName === 'H3' || e.target.tagName === 'P' || e.target.tagName === 'DIV') {
+    els.file.click();
+  }
+});
+
+['dragenter', 'dragover'].forEach(ev => {
+  els.stage.addEventListener(ev, (e) => {
+    e.preventDefault();
+    els.drop.classList.add('hot');
+  });
+});
+['dragleave', 'drop'].forEach(ev => {
+  els.stage.addEventListener(ev, (e) => {
+    e.preventDefault();
+    if (ev === 'dragleave' && e.target !== els.stage) return;
+    els.drop.classList.remove('hot');
+  });
+});
+els.stage.addEventListener('drop', (e) => {
+  const f = e.dataTransfer?.files?.[0];
+  if (f) loadFile(f);
+});
+
+window.addEventListener('paste', (e) => {
+  const item = [...(e.clipboardData?.items || [])].find(i => i.type.startsWith('image/'));
+  if (item) {
+    const f = item.getAsFile();
+    if (f) loadFile(f);
+  }
+});
+
+/* ============================================================
+   其他控件
+   ============================================================ */
+els.outW.addEventListener('change', () => {
+  state.outW = Number(els.outW.value);
+  render();
+});
+els.quality.addEventListener('input', () => {
+  state.quality = Number(els.quality.value) / 100;
+  els.qOut.textContent = els.quality.value;
+  scheduleSizeEstimate();
+});
+els.exportBtn.addEventListener('click', doExport);
+
+window.addEventListener('resize', () => {
+  if (!state.bitmap) return;
+  layout();
+  render();
+});
+
+// 舞台尺寸变化（横幅出现、预览条长高、面板切换）都要重算画布，否则会溢出被遮挡
+let layoutRaf = 0;
+new ResizeObserver(() => {
+  if (!state.bitmap) return;
+  cancelAnimationFrame(layoutRaf);
+  layoutRaf = requestAnimationFrame(() => {
+    layout();
+    render();
+  });
+}).observe(els.stage);
+})();
+</script>
+</body>
+</html>
