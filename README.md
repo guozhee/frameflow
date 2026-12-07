@@ -94,7 +94,7 @@ python3 -m http.server 8765 --bind $(ipconfig getifaddr en0)
 单文件 49KB，无外部依赖：
 
 ```
-frameflow.html
+index.html
 ├── 内联 CSS
 ├── 内联 sRGB ICC（base64）
 └── 内联 JS
