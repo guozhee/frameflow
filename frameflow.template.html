@@ -143,6 +143,11 @@ select option{background-color:#fff;color:#16181d}
 .note b{font-weight:600;color:inherit}
 .note[hidden]{display:none}
 
+
+.opt-check{display:flex;align-items:center;gap:7px;margin-top:16px;font-size:12.5px;color:var(--sub);cursor:pointer;user-select:none;-webkit-user-select:none}
+.opt-check input{width:14px;height:14px;margin:0;accent-color:var(--accent);cursor:pointer}
+.opt-hint{margin:7px 0 0;font-size:11.5px;color:var(--faint);line-height:1.6}
+
 /* 导出 */
 .export{
   height:42px;border-radius:9px;border:0;background:var(--accent);color:#fff;
@@ -240,9 +245,15 @@ select option{background-color:#fff;color:#16181d}
         </div>
         <div class="row">
           <label>JPEG 质量</label>
-          <output id="qOut">92</output>
+          <output id="qOut">90</output>
         </div>
-        <input type="range" id="quality" min="70" max="100" value="92">
+        <input type="range" id="quality" min="70" max="100" value="90">
+
+        <label class="opt-check">
+          <input type="checkbox" id="writeICC" checked>
+          <span>转换为 sRGB 色域并写入 sRGB Profile</span>
+        </label>
+        <p class="opt-hint">不勾选时保留原色域，原图无 ICC 则不写。</p>
       </div>
       </div>
 
@@ -496,7 +507,8 @@ const state = {
   scaleRatio: 1,       // 当前取景高度 / 最大取景高度
   viewScale: 1,        // 图片像素 → 屏幕 CSS 像素
   outW: 0,          // 0 = 跟随裁切实际尺寸
-  quality: 0.92,
+  quality: 0.90,
+  writeICC: true,
   gap: 8,
   tiles: [],
 };
@@ -509,7 +521,7 @@ const els = {
   pickBtn: $('#pickBtn'), file: $('#file'), resetBtn: $('#resetBtn'),
   panel: $('#panel'), detect: $('#detect'),
   ratios: $('#ratios'), scale: $('#scale'), scaleOut: $('#scaleOut'), cropNote: $('#cropNote'),
-  outW: $('#outW'), quality: $('#quality'), qOut: $('#qOut'), sizeNote: $('#sizeNote'),
+  outW: $('#outW'), quality: $('#quality'), writeICC: $('#writeICC'), qOut: $('#qOut'), sizeNote: $('#sizeNote'),
   footSize: $('#footSize'),
   banner: $('#banner'),
   exportBtn: $('#exportBtn'), zipBtn: $('#zipBtn'),
@@ -541,7 +553,11 @@ async function loadFile(file) {
 
   let bitmap;
   try {
-    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    // 勾选：解码时转成 sRGB；不勾选：保留原色域数值，原样搬运
+    bitmap = await createImageBitmap(file, {
+      imageOrientation: 'from-image',
+      colorSpaceConversion: state.writeICC ? 'default' : 'none',
+    });
   } catch (e) {
     bitmap = await new Promise((res, rej) => {
       const im = new Image();
@@ -552,6 +568,7 @@ async function loadFile(file) {
   }
 
   state.bytes = buf;
+  state.sourceFile = file;
   state.fileName = (file.name || 'image').replace(/\.[^.]+$/, '');
   state.bitmap = bitmap;
   state.imgW = bitmap.width;
@@ -793,46 +810,36 @@ function scheduleSizeEstimate() {
   sizeTimer = setTimeout(() => estimateSize(seq), 260);
 }
 
-// 体积估算：先小尺寸真实编码一次，再用压缩率模型外推到目标尺寸。
-// JPEG 的 bytes/px 随像素数下降（A + B/√px），实测两张不同内容的图 B/A 稳定在 324~352，
-// 所以固定 K 即可把采样点的压缩率折算到全尺寸，避免小图头部开销把结果撑大一倍。
-const SIZE_MODEL_K = 338;
-
+// 体积估算：直接按目标尺寸真实编码一次。
+// 曾经用小图采样外推，但降采样会抹掉细节、把压缩率抬高，
+// 目标尺寸比采样大十倍时误差能到两三倍，不如老老实实编一次。
 async function estimateSize(seq) {
   if (!state.bitmap) return;
   const crop = state.crop;
-  const tileWExact = crop.w / state.n;
   const outW = computeOutWidth();
   const outH = Math.round(outW * TH / TW);
 
-  const sw = Math.max(160, Math.min(420, Math.round(tileWExact / 4)));
-  const sh = Math.max(213, Math.round(sw * TH / TW));
-
   const cv = document.createElement('canvas');
-  cv.width = sw; cv.height = sh;
+  cv.width = outW;
+  cv.height = outH;
   const ctx = cv.getContext('2d', { colorSpace: 'srgb' });
   ctx.imageSmoothingQuality = 'high';
   ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, sw, sh);
-  ctx.drawImage(state.bitmap, crop.x, crop.y, tileWExact, crop.h, 0, 0, sw, sh);
+  ctx.fillRect(0, 0, outW, outH);
+  ctx.drawImage(state.bitmap, crop.x, crop.y, crop.w / state.n, crop.h, 0, 0, outW, outH);
 
   const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', state.quality));
   if (!blob || seq !== sizeSeq) return;
 
-  const pxSample = sw * sh;
-  const pxTarget = outW * outH;
-  const perPxSample = blob.size / pxSample;
-  const A = perPxSample / (1 + SIZE_MODEL_K / Math.sqrt(pxSample));
-  const perPxTarget = A * (1 + SIZE_MODEL_K / Math.sqrt(pxTarget));
-
-  const single = perPxTarget * pxTarget;
+  const single = blob.size;
   const total = single * state.n;
 
   const fmt = (b) => b >= 1048576
     ? (b / 1048576).toFixed(1) + ' MB'
     : Math.max(1, Math.round(b / 1024)) + ' KB';
 
-  els.footSize.textContent = `约 ${fmt(single)}/张 · 合计 ${fmt(total)}`;
+  // 同一张图同参数编码结果确定，区间留的是不同内容在平台二次压缩下的浮动余量
+  els.footSize.textContent = `约 ${fmt(single * 0.9)} – ${fmt(single * 1.1)}/张 · 合计 ${fmt(total * 0.9)} – ${fmt(total * 1.1)}`;
 }
 
 function computeOutWidth() {
@@ -843,9 +850,13 @@ function computeOutWidth() {
   return Math.max(3, Math.round(w / 3) * 3);
 }
 
-// 自动挑一个不超过实际裁切尺寸的最大标准档位，避免无意义的插值
+// 自动挑档位：能精确均分成整数像素就用原尺寸，否则退到不会插值的最大标准档
 function autoPreset() {
   const tileW = state.crop.w / state.n;
+  const r = Math.round(tileW);
+  // 单张宽是 3 的整数倍，输出才不需要任何缩放
+  if (Math.abs(tileW - r) < 1e-6 && r % 3 === 0) return 0;
+
   for (const w of [3000, 2400, 1800, 1200, 900]) {
     if (tileW >= w) return w;
   }
@@ -1082,7 +1093,9 @@ function injectMeta(jpeg, exif, icc) {
 
   const SEG_MAX = 65519;
   const chunks = [];
-  for (let i = 0; i < icc.length; i += SEG_MAX) chunks.push(icc.subarray(i, i + SEG_MAX));
+  if (icc && icc.length) {
+    for (let i = 0; i < icc.length; i += SEG_MAX) chunks.push(icc.subarray(i, i + SEG_MAX));
+  }
   const total = chunks.length;
 
   chunks.forEach((chunk, idx) => {
@@ -1137,7 +1150,15 @@ async function renderTile(i, outW, outH) {
 
   const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', state.quality));
   const raw = new Uint8Array(await blob.arrayBuffer());
-  return injectMeta(stripICC(raw), state.exif, getSrgbICC());
+  // 勾选：转成 sRGB 并写入标准 sRGB Profile
+  // 不勾选：原图有什么 ICC 就写什么；原图没有就不写
+  let outICC = null;
+  if (state.writeICC) {
+    outICC = getSrgbICC();
+  } else if (state.icc && state.icc.length) {
+    outICC = state.icc;
+  }
+  return injectMeta(stripICC(raw), state.exif, outICC);
 }
 
 async function doExport() {
@@ -1332,6 +1353,31 @@ els.outW.addEventListener('change', () => {
   state.outW = Number(els.outW.value);
   render();
 });
+if (els.writeICC) {
+  els.writeICC.addEventListener('change', async () => {
+    state.writeICC = els.writeICC.checked;
+    await reDecodeForColorMode();
+  });
+}
+
+// 切换色彩处理方式必须重新解码：转换发生在解码这一步，改不了已经解好的位图
+async function reDecodeForColorMode() {
+  if (!state.sourceFile) return;
+  let bmp;
+  try {
+    bmp = await createImageBitmap(state.sourceFile, {
+      imageOrientation: 'from-image',
+      colorSpaceConversion: state.writeICC ? 'default' : 'none',
+    });
+  } catch (e) {
+    return;
+  }
+  state.bitmap = bmp;
+  render();
+  scheduleSizeEstimate();
+  updateBanner();
+}
+
 els.quality.addEventListener('input', () => {
   state.quality = Number(els.quality.value) / 100;
   els.qOut.textContent = els.quality.value;
