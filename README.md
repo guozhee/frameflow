@@ -30,7 +30,7 @@ N 张 3:4 横排，每张宽高必须完全一致（否则平台会错位），�
 ## 功能
 
 **输入**
-- 点击 / 拖拽 / ⌘V 粘贴，支持 JPG
+- 点击 / 拖拽 / ⌘V 粘贴，支持 JPG / PNG
 - 自动读取 EXIF 方向并在解码时转正
 
 **裁切**
@@ -46,12 +46,14 @@ N 张 3:4 横排，每张宽高必须完全一致（否则平台会错位），�
 
 **色彩**
 - 解析 ICC 识别色域（sRGB / Display P3 / Adobe RGB / ProPhoto / Rec.2020）
-- 无 ICC 时退回读 EXIF `ColorSpace` 标签
+- **JPG** 的 ICC 在 APP2 段，直接读取；**PNG** 的在 `iCCP` chunk 且经 zlib 压缩，用浏览器原生 `DecompressionStream` 解压（无第三方依赖）
+- 无 ICC 时退回读 EXIF `ColorSpace` 标签（仅 JPG）
 - 统一转换到 sRGB，并手工注入标准 sRGB ICC
 - 广色域或 HDR 素材会明确告知处理后果
 
 **元数据**
-- 完整保留拍摄参数（相机、镜头、ISO、快门、光圈）
+- **JPG** 完整保留拍摄参数（相机、镜头、ISO、快门、光圈）；PNG 一般不带 EXIF，此项为空
+- PNG 带透明通道时，导出自动填白底（JPEG 不支持透明）
 - 方向字段强制改为 1（像素已旋转，不改会二次旋转）
 - 断开 IFD1，移除原图内嵌缩略图（否则文件管理器显示裁切前的画面）
 
@@ -91,27 +93,28 @@ python3 -m http.server 8765 --bind $(ipconfig getifaddr en0)
 
 ## 技术说明
 
-单文件 49KB，无外部依赖：
+单文件 57KB，无外部依赖：
 
 ```
 index.html
 ├── 内联 CSS
 ├── 内联 sRGB ICC（base64）
 └── 内联 JS
-    ├── JPEG 解析   段遍历 / ICC 提取 / EXIF 方向 / EXIF ColorSpace / HDR 检测
+    ├── 图片解析    JPEG 段遍历 / PNG chunk 遍历
+    │               ICC 提取（APP2 / iCCP+zlib）/ EXIF 方向 / HDR 检测
     ├── 裁切模型    纯函数，无 DOM 依赖（为移植预留）
     ├── 渲染        Canvas 2D，dpr 适配
     ├── 交互        Pointer Events 统一鼠标与触摸
     └── 导出        离屏裁切 → 注入 EXIF + ICC → 手写 ZIP（store + CRC32）
 ```
 
-`diag.html` 是一个独立的元数据诊断页，用来排查"手机上传后丢 ICC / 丢 EXIF"这类问题——它会列出文件实际的 JPEG 段结构、ICC 大小、EXIF ColorSpace 值。
+`diag.html` 是一个独立的元数据诊断页，用来排查"手机上传后丢 ICC / 丢 EXIF"这类问题——它目前只解析 JPEG，会列出文件实际的段结构、ICC 大小、EXIF ColorSpace 值。
 
 ---
 
 ## 已知限制
 
-1. **只支持 JPG**。HEIC 需先导出；原因见下。
+1. **不支持 HEIC**。需先导出为 JPG；原因见下。
 2. **HDR 压平为 SDR**。检测到会明确告知格式，但不保留增益图。
 3. **平台亚像素缝无法根除**。两张图在平台上作为独立元素渲染，显示宽度非整数时中间会露出约 0.5px 背景。真机高倍屏下基本不可见。
 4. **EXIF 尺寸字段未更新**。主流软件按实际解码尺寸处理，影响很小。
