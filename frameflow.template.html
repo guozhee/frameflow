@@ -194,9 +194,10 @@ select option{background-color:#fff;color:#16181d}
   .stage:not(.has-image){min-height:clamp(300px,46vh,460px)}
   .panel{width:auto;border-left:0;border-top:1px solid var(--line);overflow:visible}
   .panel-scroll{overflow:visible}
+  /* 不用 sticky：body 滚动时它只会浮在视口底部盖住后面的控件，
+     顺序看起来像错位。移动端让它正常排在流里。 */
   .panel-foot{
-    padding:12px 16px 16px;position:sticky;bottom:0;z-index:4;
-    box-shadow:0 -8px 16px -10px rgba(0,0,0,.16);
+    padding:16px 16px 24px;position:static;
   }
 }
 </style>
@@ -226,7 +227,7 @@ select option{background-color:#fff;color:#16181d}
       <div class="drop" id="drop">
         <img class="drop-logo" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMDI0IiBoZWlnaHQ9IjEwMjQiIHZpZXdCb3g9IjAgMCAxMDI0IDEwMjQiPgogIDxyZWN0IHdpZHRoPSIxMDI0IiBoZWlnaHQ9IjEwMjQiIHJ4PSIyMjAiIGZpbGw9IiNGNEYyRUMiLz4KICA8ZyBmaWxsPSIjMjQ0RjVBIj4KICAgIDxyZWN0IHg9IjEzMiIgeT0iMzUyIiB3aWR0aD0iMjM2IiBoZWlnaHQ9IjMyMCIgcng9IjM0Ii8+CiAgICA8cmVjdCB4PSIzOTQiIHk9IjM1MiIgd2lkdGg9IjIzNiIgaGVpZ2h0PSIzMjAiIHJ4PSIzNCIvPgogICAgPHJlY3QgeD0iNjU2IiB5PSIzNTIiIHdpZHRoPSIyMzYiIGhlaWdodD0iMzIwIiByeD0iMzQiLz4KICA8L2c+CiAgPHBhdGggZD0iTTEwNCA1MzUgQzIyMCA1MzUgMjU4IDQ0NCAzNTYgNDQ0IEM0NTMgNDQ0IDQ3MiA1OTIgNTY4IDU5MiBDNjY2IDU5MiA2ODggNDc4IDc3MCA0NzggQzgyOSA0NzggODcyIDUyMCA5MjAgNTIwIgogICAgICAgIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzhCRDlDNiIgc3Ryb2tlLXdpZHRoPSIzNCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+Cjwvc3ZnPgo=" alt="" />
         <h3>把一张横图，切成 N 张 3:4 连景</h3>
-        <p>拖入图片，或点击选择 · 也支持 ⌘V 粘贴 · 当前支持 JPG</p>
+        <p>拖入图片，或点击选择 · 也支持 ⌘V 粘贴 · 当前支持 JPG / PNG</p>
         <button type="button" id="pickBtn">选择图片</button>
         <div class="hint">图片不会离开你的电脑，全部在本地处理</div>
       </div>
@@ -286,7 +287,7 @@ select option{background-color:#fff;color:#16181d}
     </aside>
   </div>
 
-  <input type="file" id="file" accept="image/jpeg,.jpg,.jpeg" hidden>
+  <input type="file" id="file" accept="image/jpeg,.jpg,.jpeg,image/png,.png" hidden>
 </div>
 
 <script>
@@ -350,6 +351,56 @@ function extractICC(bytes) {
   if (!chunks.length) return null;
   chunks.sort((a, b) => a.seq - b.seq);
   return concatBytes(chunks.map(c => c.data));
+}
+
+/* ---------- PNG 支持 ---------- */
+function sniffFormat(bytes) {
+  if (!bytes || bytes.length < 8) return null;
+  if (bytes[0] === 0xFF && bytes[1] === 0xD8) return 'jpeg';
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47) return 'png';
+  return null;
+}
+
+// PNG 的 iCCP：profile名\0 + 压缩方法(1B) + zlib 压缩的 ICC
+function extractICCPngCompressed(bytes) {
+  let p = 8;
+  const u32 = (i) => ((bytes[i] << 24) | (bytes[i+1] << 16) | (bytes[i+2] << 8) | bytes[i+3]) >>> 0;
+  while (p + 8 <= bytes.length) {
+    const len = u32(p);
+    if (p + 12 + len > bytes.length) return null;
+    const type = latin1(bytes.subarray(p + 4, p + 8));
+    if (type === 'iCCP') {
+      const data = bytes.subarray(p + 8, p + 8 + len);
+      let q = 0;
+      while (q < data.length && data[q] !== 0) q++;
+      if (q + 2 > data.length) return null;
+      if (data[q + 1] !== 0) return null;   // 只认 zlib
+      return data.subarray(q + 2);
+    }
+    if (type === 'IDAT' || type === 'IEND') return null;
+    p += 12 + len;
+  }
+  return null;
+}
+
+async function inflateBytes(bytes) {
+  if (typeof DecompressionStream === 'undefined') return null;
+  try {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  } catch (e) {
+    return null;
+  }
+}
+
+async function extractICCByFormat(bytes, format) {
+  if (format === 'jpeg') return extractICC(bytes);
+  if (format === 'png') {
+    const z = extractICCPngCompressed(bytes);
+    if (!z) return null;
+    return await inflateBytes(z);
+  }
+  return null;
 }
 
 function extractEXIF(bytes) {
@@ -553,18 +604,21 @@ async function loadFile(file) {
   if (!file) return;
 
   const buf = new Uint8Array(await file.arrayBuffer());
-  const isJpeg = buf[0] === 0xFF && buf[1] === 0xD8;
-  if (!isJpeg) {
-    alert('当前版本只支持 JPG。\n\nHEIC 请先在「照片」App 里导出为 JPEG 再拖进来。');
+  const format = sniffFormat(buf);
+  if (!format) {
+    alert('当前版本只支持 JPG 和 PNG。\n\nHEIC 请先在「照片」App 里导出为 JPEG 再拖进来。');
     return;
   }
 
-  const icc = extractICC(buf);
+  // PNG 的 ICC 存在 iCCP 里且经过 zlib 压缩，需要异步解压
+  const icc = await extractICCByFormat(buf, format);
   let iccName = iccProfileName(icc);
-  const hdr = detectHDR(buf);
-  const exif = normalizeEXIF(extractEXIF(buf));
 
-  if (!icc) {
+  // HDR 增益图与 EXIF 方向都是 JPEG 特有的，PNG 走空值
+  const hdr = format === 'jpeg' ? detectHDR(buf) : false;
+  const exif = format === 'jpeg' ? normalizeEXIF(extractEXIF(buf)) : null;
+
+  if (!icc && format === 'jpeg') {
     const cs = readExifColorSpace(buf);
     if (cs === 1) iccName = 'sRGB';
     else if (cs === 2) iccName = 'Adobe RGB';
@@ -587,6 +641,7 @@ async function loadFile(file) {
   }
 
   state.bytes = buf;
+  state.format = format;
   state.sourceFile = file;
   state.fileName = (file.name || 'image').replace(/\.[^.]+$/, '');
   state.bitmap = bitmap;
